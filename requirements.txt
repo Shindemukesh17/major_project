@@ -1,0 +1,13 @@
+crewai[google-genai]
+crewai_tools
+langchain
+langchain_google_genai
+pandas
+Pillow
+plotly
+Requests
+streamlit
+streamlit_lottie
+vaderSentiment
+Wikipedia_API
+
