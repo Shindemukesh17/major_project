@@ -119,19 +119,25 @@ class Main_Tasks():
        )
     def chatting(self, agent):
        return Task(
-        description = ("A user is chatting with you. "
-        "You are a professional supporting agent who gives reposnses taking into account the historical context of the chat "
-        "and also keeping your responses to the point and brief, optimize and plan the use of tools to make minimum calls before execution.\nPrompt: {prompt}\n 'historical context': {history}"              
+        description = (
+            "A passenger is asking you a question about Indian Railways. "
+            "Read their question carefully and provide a SPECIFIC answer to what they asked.\n\n"
+            "CRITICAL RULES:\n"
+            "1. Answer ONLY the question the user asked. Do NOT give information they did not request.\n"
+            "2. NEVER copy or repeat example outputs. Every answer must be unique to the question.\n"
+            "3. If the question is about a specific train/PNR, use your tools to fetch real data.\n"
+            "4. If the question is general (e.g. 'how to book tickets'), answer from your knowledge.\n"
+            "5. Keep responses concise but complete. Use bullet points for clarity.\n"
+            "6. Consider the chat history for context.\n\n"
+            "User's Question: {prompt}\n"
+            "Chat History: {history}"
         ), 
-        expected_output = ("Short to the point answers are needed. But you must also provide complete and professional responses that answer all queries within the prompt taking into account the history."
-        """Example output:
-        Rajdhani Express Reviews:
-        Overall Rating: Generally positive, with a rating of 4.3/5 based on 2668 reviews1.
-        Pros: Punctuality, cleanliness, and service are often praised1.
-        Cons: Some passengers have reported issues with food quality and cleanliness in certain coaches1.
-        Ticket Price from Nagpur to Bangalore:
-        Rajdhani Express (22692): Approximately Rs.2896 for 3A, Rs.1860 for 3A (Tatkal), Rs.2600 for 2A, and Rs.1480 for Sleeper (Tatkal).
-        Is there anything else you need help with? """), 
+        expected_output = (
+            "A direct, specific answer to exactly what the user asked. "
+            "The response must be relevant to their question — not a generic template. "
+            "Keep it concise (under 200 words) but informative. "
+            "End with a brief offer to help further, like 'Need anything else?'"
+        ), 
         agent=agent,
         async_execution=False 
        )

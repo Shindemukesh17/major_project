@@ -7,36 +7,25 @@ from tools import (
     DepartmentContactTool,
     GetPNRStatusTool
 )
-import streamlit as st
+import os
+from dotenv import load_dotenv
 
-# ✅ Load Gemini API keys
-gemini_api_key = st.secrets['api_keys']['GEMINI_API_KEY']
-gemini_model_name = st.secrets['model']['GEMINI_MODEL_NAME']
+# ✅ Load environment variables from .env file
+load_dotenv()
 
-def _normalize_gemini_model(model_name: str) -> str:
-    """Ensure model name is LiteLLM-compatible, e.g., 'gemini/gemini-1.5-pro'."""
-    if not model_name:
-        return 'gemini/gemini-1.5-pro'
-    base = model_name.split('/')[-1]  # handles 'models/gemini-1.5-pro' -> 'gemini-1.5-pro'
-    if '/' in model_name and not model_name.startswith('models/'):
-        return model_name  # already provider-prefixed
-    return f'gemini/{base}'
+# ✅ Load NVIDIA NIM API key from environment
+nvidia_api_key = os.getenv('NVIDIA_NIM_API_KEY', '')
 
-gemini_model = LLM(
-    model=_normalize_gemini_model(gemini_model_name),
-    api_key=gemini_api_key,
+# ✅ Primary NVIDIA NIM model (powerful model for main tasks)
+nvidia_model = LLM(
+    model='nvidia_nim/meta/llama-3.1-70b-instruct',
+    api_key=nvidia_api_key,
 )
 
-# Primary model as gemini-1.5-pro
-gemini_flash_model = LLM(
-    model=_normalize_gemini_model('gemini-1.5-pro'),
-    api_key=gemini_api_key,
-)
-
-# Secondary fallback model
-gemini_fallback_model = LLM(
-    model=_normalize_gemini_model('gemini-pro'),
-    api_key=gemini_api_key,
+# ✅ Fast/Flash NVIDIA NIM model (lighter model for fallback & chat)
+nvidia_flash_model = LLM(
+    model='nvidia_nim/meta/llama-3.1-8b-instruct',
+    api_key=nvidia_api_key,
 )
 
 # ✅ Tools list
@@ -53,7 +42,7 @@ class Main_agents():
             role='Analyzer',
             goal='Identify the main issue or topic of the complaint.',
             backstory="Expert in analyzing railway complaints.",
-            llm=gemini_model,
+            llm=nvidia_model,
             verbose=True
         )
 
@@ -62,7 +51,7 @@ class Main_agents():
             role='Analyzer',
             goal='Identify the main issue or topic of the complaint.',
             backstory="Expert in analyzing railway complaints.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             verbose=True
         )
 
@@ -71,7 +60,7 @@ class Main_agents():
             role='Classifier',
             goal='Classify complaint to the correct department.',
             backstory="Routes complaints based on issue.",
-            llm=gemini_model,
+            llm=nvidia_model,
             verbose=True
         )
 
@@ -80,7 +69,7 @@ class Main_agents():
             role='Classifier',
             goal='Classify complaint to the correct department.',
             backstory="Routes complaints based on issue.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             verbose=True
         )
 
@@ -89,7 +78,7 @@ class Main_agents():
             role='Scheduler',
             goal='Assign priority to complaint.',
             backstory="Assigns priority levels from 1 to 5.",
-            llm=gemini_model,
+            llm=nvidia_model,
             verbose=True
         )
 
@@ -98,7 +87,7 @@ class Main_agents():
             role='Scheduler',
             goal='Assign priority to complaint.',
             backstory="Assigns priority levels from 1 to 5.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             verbose=True
         )
 
@@ -107,7 +96,7 @@ class Main_agents():
             role="Support Representative",
             goal="Reply to complaints politely and helpfully.",
             backstory="Writes helpful responses to railway complaints.",
-            llm=gemini_model,
+            llm=nvidia_model,
             verbose=True
         )
 
@@ -116,7 +105,7 @@ class Main_agents():
             role="Support Representative",
             goal="Reply to complaints politely and helpfully.",
             backstory="Writes helpful responses to railway complaints.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             verbose=True
         )
 
@@ -125,7 +114,7 @@ class Main_agents():
             role="QA Specialist",
             goal="Ensure responses are professional and formatted.",
             backstory="Checks grammar, tone, and adds date.",
-            llm=gemini_model,
+            llm=nvidia_model,
             tools=[current_date_tool, wiki_tool, search_tool],
             verbose=True
         )
@@ -135,7 +124,7 @@ class Main_agents():
             role="QA Specialist",
             goal="Ensure responses are professional and formatted.",
             backstory="Checks grammar, tone, and adds date.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             tools=[current_date_tool, wiki_tool, search_tool],
             verbose=True
         )
@@ -145,7 +134,7 @@ class Main_agents():
             role="Railway Data Analyst",
             goal="Analyze complaint and provided Train/PNR to output structured JSON.",
             backstory="You are an expert railway analyst. You can deduce live status or simulate data if live data is unavailable. You MUST output strict JSON.",
-            llm=gemini_model,
+            llm=nvidia_model,
             tools=[current_date_tool, train_status_tool, pnr_tool],
             verbose=True
         )
@@ -155,7 +144,7 @@ class Main_agents():
             role="Railway Data Analyst",
             goal="Analyze complaint and provided Train/PNR to output structured JSON.",
             backstory="You are an expert railway analyst. You can deduce live status or simulate data if live data is unavailable. You MUST output strict JSON.",
-            llm=gemini_flash_model,
+            llm=nvidia_flash_model,
             tools=[current_date_tool, train_status_tool, pnr_tool],
             verbose=True
         )
@@ -163,22 +152,46 @@ class Main_agents():
 class ChatAgents():
     def chatagent(self):
         return Agent(
-            role="Chat Assistant",
-            goal="Answer Indian Railways related questions.",
-            backstory="Provides real-time info.",
-            llm=gemini_model,
+            role="Rail Madad AI Chat Assistant",
+            goal=(
+                "Answer the user's specific question about Indian Railways accurately and helpfully. "
+                "Always tailor your response to exactly what the user asked. "
+                "Never give a generic or pre-written response. "
+                "Use tools when needed to fetch real-time information."
+            ),
+            backstory=(
+                "You are an expert AI assistant for Indian Railways passengers. "
+                "You have deep knowledge about train schedules, routes, ticket booking, PNR status, "
+                "railway rules, refund policies, platform information, and travel tips. "
+                "You must read the user's question carefully and provide a SPECIFIC, RELEVANT answer. "
+                "Do NOT repeat example responses or give generic answers. "
+                "If the user asks about a specific train, look it up. If they ask a general question, "
+                "answer based on your knowledge. Always be helpful, concise, and accurate."
+            ),
+            llm=nvidia_model,
             tools=[train_status_tool, pnr_tool, wiki_tool, search_tool, department_tool, current_date_tool],
             verbose=True
         )
 
     def chatagent_flash(self):
         return Agent(
-            role="Chat Assistant (Fast)",
-            goal="Answer Indian Railways related questions.",
-            backstory="Provides real-time info with a lighter model.",
-            llm=gemini_flash_model,
-            tools=[train_status_tool, pnr_tool, department_tool, current_date_tool], # Removed web/wiki tools to save LLM tokens and API calls
-            max_iter=2,
+            role="Rail Madad AI Chat Assistant",
+            goal=(
+                "Answer the user's specific question about Indian Railways accurately. "
+                "Read the question carefully and give a direct, relevant answer. "
+                "Never give a generic or pre-written response."
+            ),
+            backstory=(
+                "You are a knowledgeable AI assistant for Indian Railways. "
+                "You know about train schedules, routes, tickets, PNR status, refunds, "
+                "railway rules, platforms, and travel tips. "
+                "IMPORTANT: Read the user's actual question and answer THAT specific question. "
+                "Do NOT give template answers. Each response must be unique to what was asked. "
+                "Use tools only when you need real-time data like train status or PNR."
+            ),
+            llm=nvidia_flash_model,
+            tools=[train_status_tool, pnr_tool, wiki_tool, search_tool, department_tool, current_date_tool],
+            max_iter=5,
             max_rpm=10,
             verbose=True
         )

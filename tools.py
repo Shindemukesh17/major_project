@@ -31,6 +31,121 @@ def _request_json(url: str, headers: Dict[str, str], params: Dict[str, Any], ret
                 pass
     return {}
 
+
+def fetch_live_train_status_dict(train_number: str) -> dict:
+    """Fetch train info + live running status and return as a structured dict for UI rendering."""
+    import os, streamlit as st
+    from datetime import date
+
+    train_number = str(train_number).strip()
+    today = date.today()
+    formatted_date = today.strftime("%Y%m%d")
+
+    rapid_key = st.secrets.get('api_keys', {}).get('RAPID_API_KEY') or os.getenv('RAPID_API_KEY', '')
+    if not rapid_key:
+        return {"error": "API key not configured. Please set RAPID_API_KEY."}
+
+    headers = {
+        "x-rapidapi-key": rapid_key,
+        "x-rapidapi-host": "indian-railway-irctc.p.rapidapi.com",
+        "x-rapid-api": "rapid-api-database"
+    }
+
+    def _safe_dict(val):
+        if isinstance(val, dict):
+            return val
+        if isinstance(val, list) and len(val) > 0:
+            for item in val:
+                if isinstance(item, dict):
+                    return item
+        return {}
+
+    # ---------- 1. Fetch Train Info ----------
+    train_info = {}
+    try:
+        info_url = f"https://indian-railway-irctc.p.rapidapi.com/api/trains-search/v1/train/{train_number}"
+        info_params = {"isH5": "true", "client": "web"}
+        info_data = _request_json(info_url, headers, info_params)
+        if isinstance(info_data, dict):
+            body = info_data.get('body') or info_data.get('data') or info_data
+            train_info = _safe_dict(body)
+        elif isinstance(info_data, list):
+            train_info = _safe_dict(info_data)
+    except Exception:
+        pass
+
+    # ---------- 2. Fetch Live Running Status ----------
+    live_status = {}
+    try:
+        status_url = "https://indian-railway-irctc.p.rapidapi.com/api/trains/v1/train/status"
+        status_params = {
+            "departure_date": formatted_date,
+            "isH5": "true",
+            "client": "web",
+            "train_number": train_number,
+        }
+        status_data = _request_json(status_url, headers, status_params)
+        if isinstance(status_data, dict):
+            body = status_data.get('body') or status_data.get('data') or status_data
+            live_status = _safe_dict(body)
+        elif isinstance(status_data, list):
+            live_status = _safe_dict(status_data)
+    except Exception:
+        pass
+
+    # ---------- 3. Build structured result ----------
+    result = {"train_number": train_number, "found": False}
+
+    train_name = (train_info.get('train_name') or train_info.get('trainName') or
+                  live_status.get('train_name') or live_status.get('trainName') or '')
+    source = (train_info.get('source') or train_info.get('from') or
+              train_info.get('from_station_name') or train_info.get('source_stn_name') or '')
+    dest = (train_info.get('destination') or train_info.get('to') or
+            train_info.get('to_station_name') or train_info.get('dstn_stn_name') or '')
+    dep_time = train_info.get('departure_time') or train_info.get('from_std') or train_info.get('dep_time') or ''
+    arr_time = train_info.get('arrival_time') or train_info.get('to_sta') or train_info.get('arr_time') or ''
+    run_days = train_info.get('run_days') or train_info.get('running_days') or train_info.get('runDays') or ''
+    if isinstance(run_days, list):
+        run_days = ', '.join(str(d) for d in run_days)
+    train_type = train_info.get('train_type') or train_info.get('type') or ''
+    classes = train_info.get('classes') or train_info.get('class_type') or ''
+    if isinstance(classes, list):
+        classes = ', '.join(str(c) for c in classes)
+    duration = train_info.get('duration') or train_info.get('travel_time') or ''
+
+    # Live status fields
+    status_msg = (live_status.get('train_status_message') or live_status.get('current_status') or
+                  live_status.get('position') or '')
+    current_stn = live_status.get('current_station_name') or live_status.get('station_name') or ''
+    delay = live_status.get('delay') or live_status.get('late_mins') or ''
+    last_updated = live_status.get('updated_time') or live_status.get('lastUpdated') or ''
+
+    # Station list from live status (if available)
+    stations = live_status.get('stations') or live_status.get('route') or []
+
+    if train_name or source or dest or status_msg or current_stn:
+        result["found"] = True
+
+    result.update({
+        "train_name": train_name,
+        "source": source,
+        "destination": dest,
+        "departure_time": dep_time,
+        "arrival_time": arr_time,
+        "run_days": run_days,
+        "train_type": train_type,
+        "classes": classes,
+        "duration": duration,
+        "status_message": status_msg,
+        "current_station": current_stn,
+        "delay": str(delay) if delay else '',
+        "last_updated": last_updated,
+        "stations": stations if isinstance(stations, list) else [],
+    })
+
+    return result
+
+
 # ✅ 1. Tool: Get Current Date
 class GetCurrentDateTool(BaseTool):
     name: str = "get_current_date"
@@ -44,13 +159,13 @@ class GetCurrentDateTool(BaseTool):
         return self._run(query)
 
 
-# ✅ 2. Tool: Get Train Status (Date fixed dynamically)
+# ✅ 2. Tool: Get Train Info & Live Status
 class GetTrainStatusTool(BaseTool):
     name: str = "get_train_status"
-    description: str = "Fetch the real-time status of a train using Indian Railway API."
+    description: str = "Fetch train details (name, route, schedule) and real-time live status using Indian Railway API."
 
     def _run(self, train_number: str) -> str:
-        # Convert today's date to YYYYMMDD format
+        train_number = str(train_number).strip()
         today = date.today()
         formatted_date = today.strftime("%Y%m%d")
 
@@ -59,31 +174,125 @@ class GetTrainStatusTool(BaseTool):
             return "Train status service not configured. Please set RAPID_API_KEY."
         headers = {
             "x-rapidapi-key": rapid_key,
-            "x-rapidapi-host": "indian-railway-irctc.p.rapidapi.com"
+            "x-rapidapi-host": "indian-railway-irctc.p.rapidapi.com",
+            "x-rapid-api": "rapid-api-database"
         }
-        url = "https://indian-railway-irctc.p.rapidapi.com/api/trains/v1/train/status"
-        params = {
-            "departure_date": formatted_date,
-            "isH5": "true",
-            "client": "web",
-            "train_number": str(train_number).strip(),
-        }
-        data = _request_json(url, headers, params)
-        if data.get("rate_limited"):
-            return "Train status service rate limited. Please wait a minute and try again."
-        body = data.get('body', {}) if isinstance(data, dict) else {}
-        if not body:
-            # Fallback to alternate endpoint
-            alt_url = "https://indian-railway-irctc.p.rapidapi.com/api/v1/trainLiveStatus"
-            data = _request_json(alt_url, headers, {"trainNo": str(train_number).strip()})
-            body = data.get('body', {}) if isinstance(data, dict) else {}
-        if not body:
-            return "No live status found for this train right now."
-        msg = body.get('train_status_message') or body.get('current_status') or body.get('position') or ''
-        station = body.get('current_station_name') or body.get('station_name') or ''
-        delay = body.get('delay') or body.get('late_mins') or ''
-        parts = [p for p in [msg, f"Station: {station}" if station else '', f"Delay: {delay} min" if delay else ''] if p]
-        return " | ".join(parts) if parts else "Status unavailable."
+
+        # Helper: safely extract a dict from API response (may be list, dict, or None)
+        def _safe_dict(val):
+            if isinstance(val, dict):
+                return val
+            if isinstance(val, list) and len(val) > 0:
+                # Return first dict element from the list
+                for item in val:
+                    if isinstance(item, dict):
+                        return item
+            return {}
+
+        # ---------- 1. Fetch Train Info (name, route, schedule) ----------
+        train_info = {}
+        try:
+            info_url = f"https://indian-railway-irctc.p.rapidapi.com/api/trains-search/v1/train/{train_number}"
+            info_params = {"isH5": "true", "client": "web"}
+            info_data = _request_json(info_url, headers, info_params)
+            if isinstance(info_data, dict):
+                body = info_data.get('body') or info_data.get('data') or info_data
+                train_info = _safe_dict(body)
+            elif isinstance(info_data, list):
+                train_info = _safe_dict(info_data)
+        except Exception:
+            pass
+
+        # ---------- 2. Fetch Live Status ----------
+        live_status = {}
+        try:
+            status_url = "https://indian-railway-irctc.p.rapidapi.com/api/trains/v1/train/status"
+            status_params = {
+                "departure_date": formatted_date,
+                "isH5": "true",
+                "client": "web",
+                "train_number": train_number,
+            }
+            status_data = _request_json(status_url, headers, status_params)
+            if isinstance(status_data, dict):
+                body = status_data.get('body') or status_data.get('data') or status_data
+                live_status = _safe_dict(body)
+            elif isinstance(status_data, list):
+                live_status = _safe_dict(status_data)
+        except Exception:
+            pass
+
+        # ---------- 3. Build Rich Response ----------
+        parts = []
+
+        # Train Name & Number
+        train_name = (train_info.get('train_name') or train_info.get('trainName') or
+                      live_status.get('train_name') or live_status.get('trainName') or '')
+        if train_name:
+            parts.append(f"🚆 **{train_name}** ({train_number})")
+        else:
+            parts.append(f"🚆 **Train {train_number}**")
+
+        # Source → Destination
+        source = (train_info.get('source') or train_info.get('from') or
+                  train_info.get('from_station_name') or train_info.get('source_stn_name') or '')
+        dest = (train_info.get('destination') or train_info.get('to') or
+                train_info.get('to_station_name') or train_info.get('dstn_stn_name') or '')
+        if source and dest:
+            parts.append(f"📍 Route: **{source}** → **{dest}**")
+
+        # Departure & Arrival Time
+        dep_time = train_info.get('departure_time') or train_info.get('from_std') or train_info.get('dep_time') or ''
+        arr_time = train_info.get('arrival_time') or train_info.get('to_sta') or train_info.get('arr_time') or ''
+        if dep_time or arr_time:
+            time_str = f"🕐 Departure: **{dep_time}**" if dep_time else ""
+            if arr_time:
+                time_str += f" | Arrival: **{arr_time}**"
+            parts.append(time_str)
+
+        # Days of running
+        run_days = (train_info.get('run_days') or train_info.get('running_days') or
+                    train_info.get('runDays') or '')
+        if isinstance(run_days, list):
+            run_days = ', '.join(str(d) for d in run_days)
+        if run_days:
+            parts.append(f"📅 Runs on: **{run_days}**")
+
+        # Train type / classes
+        train_type = train_info.get('train_type') or train_info.get('type') or ''
+        classes = train_info.get('classes') or train_info.get('class_type') or ''
+        if isinstance(classes, list):
+            classes = ', '.join(str(c) for c in classes)
+        if train_type:
+            parts.append(f"🏷️ Type: **{train_type}**")
+        if classes:
+            parts.append(f"💺 Classes: **{classes}**")
+
+        # Duration
+        duration = train_info.get('duration') or train_info.get('travel_time') or ''
+        if duration:
+            parts.append(f"⏱️ Duration: **{duration}**")
+
+        # Live Status
+        status_msg = (live_status.get('train_status_message') or live_status.get('current_status') or
+                      live_status.get('position') or '')
+        current_stn = (live_status.get('current_station_name') or live_status.get('station_name') or '')
+        delay = live_status.get('delay') or live_status.get('late_mins') or ''
+
+        if status_msg or current_stn or delay:
+            parts.append("")  # blank line separator
+            parts.append("**📡 Live Status:**")
+            if status_msg:
+                parts.append(f"  • {status_msg}")
+            if current_stn:
+                parts.append(f"  • Current Station: **{current_stn}**")
+            if delay:
+                parts.append(f"  • Delay: **{delay} min**")
+        elif not train_info:
+            # Neither info nor status found
+            return f"❌ No information found for Train **{train_number}**. Please verify the train number."
+
+        return "\n".join(parts) if parts else f"No details available for Train {train_number}."
 
     async def _arun(self, train_number: str) -> str:
         return self._run(train_number)

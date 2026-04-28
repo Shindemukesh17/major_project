@@ -15,6 +15,9 @@ except Exception as e:
     pass
 # ---------------------------------------------------------------------------
 
+from dotenv import load_dotenv
+load_dotenv()
+
 import streamlit as st
 from vars import *
 from main import (
@@ -22,7 +25,7 @@ from main import (
     get_chat_crew, get_chat_flash_crew
 )
 from helperfunctions import *
-from tools import GetPNRStatusTool, GetTrainStatusTool
+from tools import GetPNRStatusTool, GetTrainStatusTool, fetch_live_train_status_dict
 import plotly.express as px
 from collections import Counter
 from datetime import date
@@ -287,42 +290,150 @@ elif page == "LiveChat":
         train_match = _re.search(r"\b(\d{4,6})\b", prompt)
 
         handled_directly = False
-        
-        # 1. Direct Tool Usage: 10-digit number -> PNR
+
+        # Train-related keywords for smarter detection
+        _train_keywords = ['train', 'status', 'schedule', 'running', 'late', 'delay',
+                           'where', 'track', 'route', 'info', 'about', 'check',
+                           'live', 'arrive', 'reach', 'platform', 'station', 'express',
+                           'rajdhani', 'shatabdi', 'duronto', 'vande',
+                           'current', 'fetch', 'tell', 'detail', 'number', 'which']
+        _has_train_keyword = any(kw in lower_prompt for kw in _train_keywords)
+
+        # Check if the previous bot message asked for a train number (context-aware)
+        _prev_asked_train = False
+        if len(st.session_state['messages']) >= 1:
+            last_msg = st.session_state['messages'][-1]
+            if last_msg.get('role') == 'assistant':
+                _last_text = str(last_msg.get('content', '')).lower()
+                if any(phrase in _last_text for phrase in [
+                    'train number', 'provide the train', 'enter train',
+                    'which train', 'provide train', 'share the train',
+                    'verify the train', 'correct train', 'about the train',
+                    'information about the train', 'looking for',
+                    'train you', 'fetch its', 'fetch the',
+                    'interested in', 'train details'
+                ]):
+                    _prev_asked_train = True
+
+        # 1. Direct Tool Usage: 10-digit number -> PNR lookup
         if pnr_match:
+            pnr_num = pnr_match.group(1)
             try:
-                with st.spinner("Checking PNR..."):
+                with st.spinner("🔍 Checking PNR Status..."):
                     pnr_tool = GetPNRStatusTool()
-                    pnr_result = pnr_tool._run(pnr_match.group(1))
+                    pnr_result = pnr_tool._run(pnr_num)
                 st.session_state['messages'].append({"role": "user", "content": prompt})
                 with st.chat_message("assistant"):
-                    st.write(pnr_result)
+                    st.markdown(f"**🎫 PNR Status for `{pnr_num}`:**")
+                    st.markdown(pnr_result)
                 st.session_state['messages'].append({"role": "assistant", "content": pnr_result})
                 handled_directly = True
             except Exception as _e:
-                pass
-        
-        # 2. Direct Tool Usage: 4-6 digit number AND train/status keyword
-        elif train_match and ('train' in lower_prompt or 'status' in lower_prompt):
-            try:
-                with st.spinner(f"Checking Status for {train_match.group(1)}..."):
-                    t_tool = GetTrainStatusTool()
-                    t_result = t_tool._run(train_match.group(1))
+                err_msg = f"⚠️ Could not fetch PNR status for `{pnr_num}`. Error: {str(_e)[:200]}"
                 st.session_state['messages'].append({"role": "user", "content": prompt})
                 with st.chat_message("assistant"):
-                    st.write(t_result)
-                st.session_state['messages'].append({"role": "assistant", "content": t_result})
+                    st.warning(err_msg)
+                st.session_state['messages'].append({"role": "assistant", "content": err_msg})
                 handled_directly = True
-            except Exception as _e:
-                pass
+        
+        # 2. Direct Tool Usage: 4-6 digit number -> Train info & status
+        #    Triggers if: contains a train keyword OR the prompt is mostly just the number
+        #    OR the previous bot message asked for a train number
+        elif train_match:
+            _stripped = prompt.strip()
+            _is_just_number = _stripped.isdigit() and 4 <= len(_stripped) <= 6
+            if _has_train_keyword or _is_just_number or _prev_asked_train:
+                train_no = train_match.group(1)
+                try:
+                    with st.spinner(f"🚆 Fetching live status for Train {train_no}..."):
+                        train_data = fetch_live_train_status_dict(train_no)
+
+                    st.session_state['messages'].append({"role": "user", "content": prompt})
+
+                    if train_data.get("error"):
+                        err_msg = f"⚠️ {train_data['error']}"
+                        with st.chat_message("assistant"):
+                            st.warning(err_msg)
+                        st.session_state['messages'].append({"role": "assistant", "content": err_msg})
+                    elif not train_data.get("found"):
+                        err_msg = f"❌ No information found for Train **{train_no}**. Please verify the train number."
+                        with st.chat_message("assistant"):
+                            st.markdown(err_msg)
+                        st.session_state['messages'].append({"role": "assistant", "content": err_msg})
+                    else:
+                        # Build rich markdown reply for chat
+                        t_name = train_data.get('train_name', '') or f'Train {train_no}'
+                        parts = [f"🚆 **{t_name}** (Train No: {train_no})"]
+
+                        src = train_data.get('source', '')
+                        dst = train_data.get('destination', '')
+                        if src and dst:
+                            parts.append(f"📍 **Route:** {src} → {dst}")
+
+                        dep = train_data.get('departure_time', '')
+                        arr = train_data.get('arrival_time', '')
+                        if dep or arr:
+                            time_str = ""
+                            if dep:
+                                time_str += f"Departure: **{dep}**"
+                            if arr:
+                                time_str += f" | Arrival: **{arr}**"
+                            parts.append(f"🕐 {time_str.strip(' |')}")
+
+                        dur = train_data.get('duration', '')
+                        if dur:
+                            parts.append(f"⏱️ Duration: **{dur}**")
+
+                        t_type = train_data.get('train_type', '')
+                        if t_type:
+                            parts.append(f"🏷️ Type: **{t_type}**")
+
+                        cls = train_data.get('classes', '')
+                        if cls:
+                            parts.append(f"💺 Classes: **{cls}**")
+
+                        days = train_data.get('run_days', '')
+                        if days:
+                            parts.append(f"📅 Runs on: **{days}**")
+
+                        # Live status
+                        status_msg = train_data.get('status_message', '')
+                        current_stn = train_data.get('current_station', '')
+                        delay = train_data.get('delay', '')
+
+                        if status_msg or current_stn or delay:
+                            parts.append("")
+                            parts.append("**📡 Live Running Status:**")
+                            if status_msg:
+                                parts.append(f"  • {status_msg}")
+                            if current_stn:
+                                parts.append(f"  • Current Station: **{current_stn}**")
+                            if delay and delay not in ('0', ''):
+                                parts.append(f"  • ⚠️ Delay: **{delay} min**")
+                            elif status_msg or current_stn:
+                                parts.append(f"  • ✅ Running on time")
+
+                        reply_text = "\n".join(parts)
+                        with st.chat_message("assistant"):
+                            st.markdown(reply_text)
+                        st.session_state['messages'].append({"role": "assistant", "content": reply_text})
+
+                    handled_directly = True
+                except Exception as _e:
+                    err_msg = f"⚠️ Could not fetch details for Train `{train_no}`. Error: {str(_e)[:200]}"
+                    st.session_state['messages'].append({"role": "user", "content": prompt})
+                    with st.chat_message("assistant"):
+                        st.warning(err_msg)
+                    st.session_state['messages'].append({"role": "assistant", "content": err_msg})
+                    handled_directly = True
 
         if not handled_directly:
-            # 3. OPTIMIZE TOKEN USAGE: Enforce max 2 messages history
-            if len(st.session_state['messages']) > 5:
-                st.session_state['messages'] = [st.session_state['messages'][0]] + st.session_state['messages'][-2:]
+            # 3. Keep reasonable history for context (last 6 messages)
+            if len(st.session_state['messages']) > 8:
+                st.session_state['messages'] = [st.session_state['messages'][0]] + st.session_state['messages'][-6:]
                 
-            history = st.session_state['messages'][-2:]
-            inputs = {'prompt': prompt, 'history': history}
+            history = st.session_state['messages'][-6:]
+            inputs = {'prompt': prompt, 'history': str(history)}
 
             max_retries = 2
             initial_delay = 3
@@ -331,8 +442,12 @@ elif page == "LiveChat":
             with st.spinner("AI is thinking..."):
                 for attempt in range(max_retries + 1):
                     try:
-                        # 4. REDUCE LLM CALLS: Use single lightweight flash agent
-                        crew = get_chat_flash_crew()
+                        # Try primary crew first for better quality answers
+                        if attempt == 0:
+                            crew = get_chat_crew()
+                        else:
+                            # Fallback to flash crew on retry
+                            crew = get_chat_flash_crew()
                         response = crew.kickoff(inputs=inputs)
                         break
                     except Exception as e:
@@ -357,10 +472,11 @@ elif page == "LiveChat":
             # 5. Response formulation
             st.session_state['messages'].append({"role": "user", "content": prompt})
             
-            if response is not None and hasattr(response, 'raw') and len(response.raw) > 5:
+            if response is not None and hasattr(response, 'raw') and len(str(response.raw).strip()) > 5:
+                reply_text = str(response.raw).strip()
                 with st.chat_message("assistant"):
-                    st.write_stream(word_generator(response.raw))
-                st.session_state['messages'].append({"role": "assistant", "content": response.raw})
+                    st.write_stream(word_generator(reply_text))
+                st.session_state['messages'].append({"role": "assistant", "content": reply_text})
             else:
                 # 6. EXACT FALLBACK MATCH
                 fallback_msg = "I'm having trouble responding right now. Please try again."
